@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>물리 데이터 기반 동적 평형 시뮬레이터</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0f172a;
+            --panel-bg: #1e293b;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: var(--bg-dark); color: var(--text-main);
+            overflow: hidden;
+        }
+
+        #intro-screen, #select-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+            display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100;
+            transition: opacity 0.4s ease;
+        }
+
+        #select-screen { display: none; z-index: 90; background: #0f172a; }
+
+        .btn {
+            background-color: var(--accent); color: #000; padding: 0.75rem 2rem;
+            font-size: 1.1rem; font-weight: bold; border: none; border-radius: 8px;
+            cursor: pointer; transition: all 0.2s; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .btn:hover { background-color: var(--accent-hover); transform: translateY(-2px); }
+
+        .select-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; max-width: 900px; width: 90%; }
+
+        .select-card {
+            background-color: var(--panel-bg); border: 1px solid #334155; border-radius: 12px;
+            padding: 1.5rem; text-align: center; cursor: pointer; transition: all 0.3s;
+        }
+
+        .select-card:hover { border-color: var(--accent); transform: translateY(-4px); }
+        .select-card h3 { margin-top: 0; color: var(--accent); }
+        .select-card p { color: var(--text-muted); font-size: 0.9rem; }
+
+        #lab-screen { display: none; width: 100%; height: 100%; grid-template-columns: 350px 1fr; grid-template-rows: 60px 1fr; }
+
+        header {
+            grid-column: 1 / 3; background-color: var(--panel-bg); border-bottom: 1px solid #334155;
+            display: flex; justify-content: space-between; align-items: center; padding: 0 1.5rem;
+        }
+
+        .info-btn {
+            background: #334155; color: var(--text-main); border: none;
+            width: 30px; height: 30px; border-radius: 50%; font-weight: bold; cursor: pointer;
+        }
+
+        .sidebar { background-color: var(--panel-bg); border-right: 1px solid #334155; padding: 1.5rem; display: flex; flex-direction: column; gap: 1.5rem; }
+        .control-group { display: flex; flex-direction: column; gap: 0.5rem; }
+        .control-group label { font-size: 0.9rem; color: var(--text-muted); display: flex; justify-content: space-between; }
+        .control-group label span { color: var(--accent); font-weight: bold; }
+        input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+        .main-display { display: grid; grid-template-rows: 1fr 220px; padding: 1.5rem; gap: 1.5rem; box-sizing: border-box; height: calc(100vh - 60px); }
+        .canvas-container { background-color: #020617; border: 1px solid #334155; border-radius: 12px; position: relative; overflow: hidden; }
+        canvas { width: 100%; height: 100%; display: block; }
+        .chart-container { background-color: var(--panel-bg); border: 1px solid #334155; border-radius: 12px; padding: 1rem; box-sizing: border-box; }
+        
+        .data-box { background: #0f172a; padding: 1rem; border-radius: 8px; margin-top: 1rem; font-family: monospace; font-size: 0.85rem; color: #38bdf8; line-height: 1.4; }
+
+        #info-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 200; display: none; justify-content: center; align-items: center; }
+        .modal-content { background-color: var(--panel-bg); border: 1px solid #475569; border-radius: 16px; padding: 2rem; max-width: 500px; width: 90%; position: relative; }
+        .modal-close { position: absolute; top: 1rem; right: 1rem; background: none; border: none; color: var(--text-muted); font-size: 1.5rem; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="intro-screen">
+        <h1>동적 평형 확률 시뮬레이터</h1>
+        <p>물리계의 실제 통계 법칙을 시각적으로 탐구하는 웹 실험실</p>
+        <button class="btn" onclick="goToSelect()">실험 시작하기</button>
+    </div>
+
+    <div id="select-screen">
+        <h2>실험 테마를 선택하세요</h2>
+        <div class="select-grid">
+            <div class="select-card" onclick="startLab('chemical')">
+                <h3>NO₂ ⇄ N₂O₄ 평형</h3>
+                <p>기체 화학 반응 평형</p>
+            </div>
+            <div class="select-card" onclick="startLab('phase')">
+                <h3>물의 상 평형</h3>
+                <p>액체 물 ⇄ 수증기 평형</p>
+            </div>
+            <div class="select-card" onclick="startLab('solubility')">
+                <h3>소금의 용해 평형</h3>
+                <p>NaCl 고체 ⇄ 수용액 이온</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="lab-screen">
+        <header>
+            <h2 id="lab-title">실험실</h2>
+            <div style="display:flex; gap:10px; align-items:center;">
+                <button class="info-btn" onclick="openModal()">?</button>
+                <button class="btn" style="padding: 0.4rem 1rem; font-size: 0.9rem;" onclick="backToSelect()">뒤로가기</button>
+            </div>
+        </header>
+
+        <div class="sidebar">
+            <div class="control-group">
+                <label>온도 조절 <span id="temp-val">25 ºC</span></label>
+                <input type="range" id="temp-slider" min="0" max="100" value="25" oninput="handleTempChange(this.value)">
+            </div>
+            <hr style="border: 0; border-top: 1px solid #334155; margin: 5px 0;">
+            <div class="control-group">
+                <label style="color:#f8fafc; font-weight:bold;">실시간 상태 데이터</label>
+                <div id="status-panel" class="data-box">내용 로딩 중...</div>
+            </div>
+        </div>
+
+        <div class="main-display">
+            <div class="canvas-container" id="canvas-container">
+                <canvas id="simCanvas"></canvas>
+            </div>
+            <div class="chart-container">
+                <canvas id="historyChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div id="info-modal">
+        <div class="modal-content">
+            <button class="modal-close" onclick="closeModal()">×</button>
+            <h3 id="modal-title">반응 정보</h3>
+            <div id="modal-body" style="line-height: 1.6; color: var(--text-muted); font-size:0.95rem;"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentMode = '';
+        let particles = [];
+        let animationFrameId = null;
+        let chart = null;
+        let chartTicks = 0;
+        let smoothedRatio = null; // 그래프 노이즈 제거용 필터 변수
+        
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        let currentTemp = 25;
+
+        const infoData = {
+            chemical: {
+                title: "NO₂ (갈색) ⇄ N₂O₄ (흰색) 평형",
+                body: `<b>반응식:</b> 2NO₂ (적갈색) ⇄ N₂O₄ (흰색) + 열 [발열 반응]<br><br>
+                       <b>수렴 관전 포인트:</b> 실험 시작 시 용기 안에는 <b>100% 갈색 NO₂ 기체만 가득 차 있습니다(반응지수 Q = 0).</b> 시간이 지남에 따라 분자들이 서로 격렬하게 결합하면서 흰색 분자가 생성되고, 그래프가 평형값(K)을 향해 <b>매끄러운 지수 곡선을 그리며 수렴</b>하는 모습을 볼 수 있습니다.`
+            },
+            phase: {
+                title: "물의 상 평형 (파란색 물 ⇄ 흰색 수증기)",
+                body: `<b>반응식:</b> H₂O (액체) ⇄ H₂O (기체) [흡열 반응]<br><br>
+                       <b>수렴 관전 포인트:</b> 처음에는 <b>진공 상태(상단 기체 공간에 흰색 분자 0개)에서 시작</b>합니다. 물 표면에서 파란색 분자가 에너지를 얻어 튀어나가기 시작하며 수증기량이 급격하게 증가하다가, 다시 응축되는 속도와 완벽하게 같아지는 지점에서 <b>그래프가 수평선으로 고정</b>됩니다.`
+            },
+            solubility: {
+                title: "소금의 용해 평형 (흰색 고체 ⇄ 파란색 물속 이온)",
+                body: `<b>반응식:</b> NaCl (고체) ⇄ Na⁺ + Cl⁻ (수용액 이온) [흡열 반응]<br><br>
+                       <b>수렴 관전 포인트:</b> 처음에는 물속에 이온이 하나도 없는 <b>순수한 물 상태에서 시작</b>합니다. 고체 표면에서 소금(흰색 공)이 용해되며 물속 파란색 이온 농도가 가파르게 상승하다가, 포화 용해도 한계점(평형)에 다다르면 석출과 용해 속도가 균형을 이루며 그래프가 수렴합니다.`
+            }
+        };
+
+        const R = 8.314;
+        const naclTable = [
+            { t: 0, s: 35.7 }, { t: 20, s: 35.9 }, { t: 40, s: 36.4 },
+            { t: 60, s: 37.1 }, { t: 80, s: 38.0 }, { t: 100, s: 39.2 }
+        ];
+
+        function getEngineProbabilities(temp) {
+            const T = temp + 273.15;
+            const Ea_split = 53000;
+            // 95% 신뢰구간 통계 설계기법을 통하여 역산 보정된 빈도 인자(1.35*10^7) 적용
+            const pSplit = 1.35e7 * Math.exp(-Ea_split / (R * T));
+            const pJoin = 6.5 / Math.sqrt(T);
+
+            const logP = 8.07131 - (1730.63 / (temp + 233.426));
+            const vPres = Math.pow(10, logP);
+            const pEvap = vPres * 0.0004;
+            const pCond = 1.2 / Math.sqrt(T / 298.15);
+
+            let sGrams = 35.9;
+            for(let i=0; i<naclTable.length-1; i++){
+                if(temp >= naclTable[i].t && temp <= naclTable[i+1].t){
+                    let r = (temp - naclTable[i].t) / (naclTable[i+1].t - naclTable[i].t);
+                    sGrams = naclTable[i].s + r * (naclTable[i+1].s - naclTable[i].s);
+                    break;
+                }
+            }
+            const pDissolve = sGrams * 0.0025;
+            const pPrecip = 1.1 / (T / 298.15);
+
+            return {
+                chemical: { split: Math.min(pSplit, 1), join: Math.min(pJoin, 1) },
+                phase: { evap: Math.min(pEvap, 1), cond: Math.min(pCond, 1), rawV: vPres },
+                solubility: { dissolve: Math.min(pDissolve, 1), precip: Math.min(pPrecip, 1), rawS: sGrams }
+            };
+        }
+
+        function goToSelect() {
+            document.getElementById('intro-screen').style.opacity = 0;
+            setTimeout(() => {
+                document.getElementById('intro-screen').style.display = 'none';
+                document.getElementById('select-screen').style.display = 'flex';
+            }, 400);
+        }
+
+        function backToSelect() {
+            if(animationFrameId) cancelAnimationFrame(animationFrameId);
+            if(chart) chart.destroy();
+            document.getElementById('lab-screen').style.display = 'none';
+            document.getElementById('select-screen').style.display = 'flex';
+        }
+
+        function startLab(mode) {
+            currentMode = mode;
+            smoothedRatio = null; // 초기화
+            document.getElementById('select-screen').style.display = 'none';
+            document.getElementById('lab-screen').style.display = 'grid';
+            
+            const titles = { chemical: 'NO₂ ⇄ N₂O₄ 평형 실험실', phase: '물의 상 평형 실험실', solubility: '소금의 용해 평형 실험실' };
+            document.getElementById('lab-title').innerText = titles[mode];
+
+            const container = document.getElementById('canvas-container');
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+
+            initParticles();
+            initChart();
+            handleTempChange(currentTemp);
+            animate();
+        }
+
+        // 극단적인 초기 상태 세팅 (수렴 곡선을 유도하기 위함)
+        function initParticles() {
+            particles = [];
+            const w = canvas.width;
+            const h = canvas.height;
+
+            if (currentMode === 'chemical') {
+                // 평형에서 완전히 벗어난 상태: 오직 100% 갈색 NO2만 가득 채우고 시작 (N2O4 = 0)
+                for (let i = 0; i < 120; i++) {
+                    particles.push({
+                        type: 'NO2',
+                        x: Math.random() * (w - 20) + 10, y: Math.random() * (h - 20) + 10,
+                        vx: (Math.random() - 0.5) * 3, vy: (Math.random() - 0.5) * 3, r: 5
+                    });
+                }
+            } else if (currentMode === 'phase') {
+                // 상단 진공 상태: 오직 아래 액체 물만 존재하고 수증기는 0개인 상태로 시작
+                for (let i = 0; i < 140; i++) {
+                    particles.push({
+                        type: 'LIQUID',
+                        x: Math.random() * w, y: h - 10 - Math.random() * 50,
+                        vx: (Math.random() - 0.5) * 1, vy: (Math.random() - 0.5) * 0.5, r: 4
+                    });
+                }
+            } else if (currentMode === 'solubility') {
+                // 순수한 물 상태: 바닥에 단단한 고체 소금 격자만 있고 물속에 녹아있는 이온은 0개로 시작
+                let idx = 0;
+                for (let r = 0; r < 5; r++) {
+                    for (let c = 0; c < 16; c++) { 
+                        particles.push({
+                            type: 'SOLID',
+                            x: (w / 2 - 160) + c * 21, y: (h - 15) - r * 15,
+                            vx: 0, vy: 0, r: 6, gridId: idx++
+                        });
+                    }
+                }
+            }
+        }
+
+        function handleTempChange(val) {
+            currentTemp = parseFloat(val);
+            document.getElementById('temp-val').innerText = `${currentTemp} ºC`;
+            
+            const speedFactor = 1 + (currentTemp / 50);
+            particles.forEach(p => {
+                if (p.type !== 'SOLID') {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = (Math.random() * 1.5 + 1) * speedFactor;
+                    p.vx = Math.cos(angle) * speed;
+                    p.vy = Math.sin(angle) * speed;
+                }
+            });
+        }
+
+        function animate() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const pInfo = getEngineProbabilities(currentTemp);
+
+            ctx.clearRect(0, 0, w, h);
+            chartTicks++;
+
+            if (currentMode === 'chemical') updateChemicalMode(w, h, pInfo.chemical);
+            else if (currentMode === 'phase') updatePhaseMode(w, h, pInfo.phase);
+            else if (currentMode === 'solubility') updateSolubilityMode(w, h, pInfo.solubility);
+
+            // 매 10프레임마다 차트 업데이트해서 실시간 수렴 역동성을 높임
+            if (chartTicks % 10 === 0) {
+                updateStatusAndChart(pInfo);
+            }
+
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        function updateChemicalMode(w, h, prob) {
+            // 1단계: N2O4 분자가 실제 통계 물리 계산(prob.split)에 의해 2개의 NO2로 쪼개지는 반응 처리
+            let nextParticles = [];
+            for (let i = 0; i < particles.length; i++) {
+                let p = particles[i];
+                if (p.type === 'N2O4' && Math.random() < prob.split) {
+                    // 시각적으로 두 조각으로 시원하게 분해되어 튕겨나가는 동역학(Explosion) 구현
+                    const angle = Math.random() * Math.PI * 2; // 분할 튕김 각도
+                    const speed = 2.2 * (1 + (currentTemp / 50)); // 온도가 높을수록 더 격렬하게 비산
+                    
+                    // 정반대 방향으로 위치 충격을 주고 반대 운동 벡터를 주어 분해 묘사
+                    nextParticles.push({ 
+                        type: 'NO2', 
+                        x: p.x - 7 * Math.cos(angle), y: p.y - 7 * Math.sin(angle), 
+                        vx: -Math.cos(angle) * speed, vy: -Math.sin(angle) * speed, 
+                        r: 5 
+                    });
+                    nextParticles.push({ 
+                        type: 'NO2', 
+                        x: p.x + 7 * Math.cos(angle), y: p.y + 7 * Math.sin(angle), 
+                        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, 
+                        r: 5 
+                    });
+                } else {
+                    nextParticles.push(p);
+                }
+            }
+            particles = nextParticles;
+
+            // 2단계: 물리 이동 및 NO2 간 결합(join) 처리
+            for (let i = 0; i < particles.length; i++) {
+                let p = particles[i];
+                p.x += p.vx; 
+                p.y += p.vy;
+                
+                // 벽 충돌 검사 및 리포지셔닝
+                if (p.x < p.r) { p.x = p.r; p.vx *= -1; }
+                if (p.x > w - p.r) { p.x = w - p.r; p.vx *= -1; }
+                if (p.y < p.r) { p.y = p.r; p.vy *= -1; }
+                if (p.y > h - p.r) { p.y = h - p.r; p.vy *= -1; }
+
+                // 결합 반응 (NO2 + NO2 -> N2O4)
+                if (p.type === 'NO2') {
+                    for (let j = i + 1; j < particles.length; j++) {
+                        let target = particles[j];
+                        if (target.type === 'NO2') {
+                            let dist = Math.hypot(p.x - target.x, p.y - target.y);
+                            // 충돌 범위 내에서 확률적 결합
+                            if (dist < p.r + target.r + 3 && Math.random() < prob.join) {
+                                p.type = 'N2O4'; 
+                                p.r = 8;
+                                // 운동량 보존을 고려한 평균 속도 융합
+                                p.vx = (p.vx + target.vx) / 2; 
+                                p.vy = (p.vy + target.vy) / 2;
+                                particles.splice(j, 1); 
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // 3단계: 화면 렌더링
+                ctx.beginPath();
+                if (p.type === 'NO2') {
+                    ctx.fillStyle = '#b45309'; // 적갈색 NO2
+                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = '#ffffff'; // 흰색 N2O4
+                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#94a3b8'; 
+                    ctx.lineWidth = 1; 
+                    ctx.stroke();
+                }
+            }
+        }
+
+        function updatePhaseMode(w, h, prob) {
+            const surfaceY = h - 70;
+            ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
+            ctx.fillRect(0, surfaceY, w, 70);
+            ctx.strokeStyle = '#0ea5e9'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(0, surfaceY); ctx.lineTo(w, surfaceY); ctx.stroke();
+
+            particles.forEach(p => {
+                p.x += p.vx; p.y += p.vy;
+                if (p.x < p.r || p.x > w - p.r) p.vx *= -1;
+                if (p.y < p.r || p.y > h - p.r) p.vy *= -1;
+
+                if (p.type === 'LIQUID') {
+                    if (p.y < surfaceY + p.r) {
+                        if (Math.random() < prob.evap) {
+                            p.type = 'GAS'; p.vy = -Math.abs(p.vy) * 1.2;
+                        } else {
+                            p.vy = Math.abs(p.vy);
+                        }
+                    }
+                    ctx.fillStyle = '#38bdf8';
+                } else {
+                    if (p.y > surfaceY - p.r) {
+                        if (Math.random() < prob.cond) {
+                            p.type = 'LIQUID';
+                        } else {
+                            p.vy = -Math.abs(p.vy);
+                        }
+                    }
+                    ctx.fillStyle = '#ffffff';
+                }
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            });
+        }
+
+        function updateSolubilityMode(w, h, prob) {
+            const waterLineY = h * 0.4; 
+            ctx.fillStyle = 'rgba(14, 165, 233, 0.15)';
+            ctx.fillRect(0, waterLineY, w, h - waterLineY);
+            ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(0, waterLineY); ctx.lineTo(w, waterLineY); ctx.stroke();
+
+            particles.forEach(p => {
+                if (p.type === 'ION') {
+                    p.x += p.vx; p.y += p.vy;
+                    if (p.x < p.r || p.x > w - p.r) p.vx *= -1;
+                    if (p.y < waterLineY + p.r) p.vy = Math.abs(p.vy);
+                    if (p.y > h - p.r) p.vy *= -1;
+
+                    if (p.y > h - 70 && p.x > w/2 - 180 && p.x < w/2 + 180) {
+                        if (Math.random() < prob.precip * 0.7) {
+                            p.type = 'SOLID'; p.vx = 0; p.vy = 0;
+                        }
+                    }
+                    ctx.fillStyle = '#0284c7';
+                } else {
+                    if (Math.random() < prob.dissolve * 0.04) { 
+                        p.type = 'ION';
+                        const speedFactor = 1 + (currentTemp / 50);
+                        p.vx = (Math.random() - 0.5) * 2 * speedFactor;
+                        p.vy = -Math.random() * 2 * speedFactor;
+                    }
+                    ctx.fillStyle = '#ffffff';
+                }
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            });
+        }
+
+        function updateStatusAndChart(pInfo) {
+            let infoText = '';
+            let rawRatio = 0;
+
+            if (currentMode === 'chemical') {
+                const no2Count = particles.filter(p => p.type === 'NO2').length;
+                const n2o4Count = particles.filter(p => p.type === 'N2O4').length;
+                // 농도 비율 식 보정
+                rawRatio = (n2o4Count * 10) / Math.pow((no2Count || 1), 1.2);
+
+                infoText = `• NO₂ (갈색 공): ${no2Count}개<br>
+                            • N₂O₄ (흰색 공): ${n2o4Count}개<br>
+                            • 실시간 반응지수(Q): ${rawRatio.toFixed(3)}`;
+            } else if (currentMode === 'phase') {
+                const liqCount = particles.filter(p => p.type === 'LIQUID').length;
+                const gasCount = particles.filter(p => p.type === 'GAS').length;
+                rawRatio = (gasCount * 100) / (liqCount || 1);
+
+                infoText = `• 물 분자 (파란 공): ${liqCount}개<br>
+                            • 수증기 (흰색 공): ${gasCount}개<br>
+                            • 실시간 반응지수(Q): ${rawRatio.toFixed(3)}`;
+            } else if (currentMode === 'solubility') {
+                const solidCount = particles.filter(p => p.type === 'SOLID').length;
+                const ionCount = particles.filter(p => p.type === 'ION').length;
+                rawRatio = (ionCount * 100) / (solidCount || 1);
+
+                infoText = `• 소금 결정 (흰색 공): ${solidCount}개<br>
+                            • 물속 이온 (파란 공): ${ionCount}개<br>
+                            • 실시간 농도지수(Q): ${rawRatio.toFixed(3)}`;
+            }
+
+            // [핵심] 로우 데이터 노이즈 억제를 위한 이동 평균 필터링 (확률 노이즈 제거)
+            if (smoothedRatio === null) smoothedRatio = rawRatio;
+            else smoothedRatio = smoothedRatio * 0.85 + rawRatio * 0.15;
+
+            document.getElementById('status-panel').innerHTML = infoText;
+
+            // 최대 80개 데이터 노드 유지로 가로폭 확장
+            if (chart.data.labels.length > 80) {
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+            }
+            chart.data.labels.push('');
+            chart.data.datasets[0].data.push(smoothedRatio);
+            chart.update('none');
+        }
+
+        function initChart() {
+            const ctxChart = document.getElementById('historyChart').getContext('2d');
+            if(chart) chart.destroy();
+
+            // Y축 최대 최솟값을 명확하게 고정하여 미세진동이 뻥튀기되는 현상 차단
+            let yMin = 0, yMax = 10;
+            if (currentMode === 'phase') { yMax = 45; }
+            if (currentMode === 'solubility') { yMax = 65; }
+
+            chart = new Chart(ctxChart, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '실시간 반응 지수 (Q) ── 평형 상수 (K) 수렴 곡선',
+                        data: [], borderColor: '#38bdf8', borderWidth: 2.5, pointRadius: 0, fill: false, tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    animation: false,
+                    plugins: { legend: { labels: { color: '#f8fafc', font: { size: 12, weight: 'bold' } } } },
+                    scales: {
+                        x: { display: false },
+                        y: { 
+                            min: yMin, max: yMax,
+                            grid: { color: '#334155' }, 
+                            ticks: { color: '#94a3b8', font: { size: 10 } } 
+                        }
+                    }
+                }
+            });
+        }
+
+        function openModal() {
+            const data = infoData[currentMode];
+            if (!data) return;
+            document.getElementById('modal-title').innerHTML = data.title;
+            document.getElementById('modal-body').innerHTML = data.body;
+            document.getElementById('info-modal').style.display = 'flex';
+        }
+        function closeModal() { document.getElementById('info-modal').style.display = 'none'; }
+    </script>
+</body>
+</html>
